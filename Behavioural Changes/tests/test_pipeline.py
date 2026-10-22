@@ -2,6 +2,14 @@
 Unit tests for the Behavioral Drift Detection pipeline components.
 """
 
+import sys
+from pathlib import Path
+
+# Ensure project root is in sys.path so src can be imported
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
 import pytest
 from src.method_parser import MethodParser, JavaMethod, MethodParameter
 from src.signature_checker import SignatureChecker
@@ -251,4 +259,9 @@ def test_groq_explanation_json_parsing():
     assert len(report.failure_scenarios) == 1
     assert "Input 3 fails." in report.failure_scenarios[0]
     assert len(report.recommended_unit_tests) == 1
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
+
 

@@ -12,9 +12,15 @@ Verifies:
 """
 
 import os
+import sys
 import json
 import pytest
 from pathlib import Path
+
+# Ensure project root is in sys.path so inference_service and src can be imported
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 
 from fastapi.testclient import TestClient
 
@@ -248,4 +254,9 @@ def test_12_fastapi_analyze_pipeline_empty_validation():
     with TestClient(app) as client:
         bad_resp = client.post("/analyze_pipeline", json={"old_method": "", "new_method": ""})
         assert bad_resp.status_code == 400
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
+
 
