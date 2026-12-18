@@ -1,17 +1,16 @@
 """
 Integration and Unit Tests for CodeT5 Local Behavioral Analysis Service
 Verifies:
-1. Model files and configuration validity
-2. Output JSON parsing and validation
+1. Configured model files and configuration validity
+2. Output JSON parsing, repair, and validation
 3. Rejection of invalid categories (only 10 permitted categories)
 4. Clean extraction of method bodies (excluding declarations and outer braces)
 5. Comparison logic (added, removed, retained categories)
-6. FastAPI /health and /analyze endpoint behavior
-7. Zero reliance on Groq API
-8. Evaluation against actual dataset records
+6. Local AI body comparison pipeline without external API keys
+7. Dataset ground-truth schema and category validity
+8. FastAPI /health, /analyze, and /analyze_pipeline endpoints (and removal of /metrics)
 """
 
-import os
 import sys
 import json
 import pytest
@@ -24,29 +23,27 @@ if str(BASE_DIR) not in sys.path:
 
 from fastapi.testclient import TestClient
 
-# Import from the local microservice
+import inference_service
 from inference_service import (
     app,
+    MODEL_DIR,
     PERMITTED_CATEGORIES,
     validate_and_parse_output,
     compute_comparison,
     clean_json_string,
-    PROMPT_TEMPLATE,
     model_state,
-    load_fine_tuned_codet5
 )
 from src.method_parser import MethodParser
 from src.signature_checker import SignatureChecker
 from src.ai_explainer import generate_ai_body_comparison
 
 
-BASE_DIR = Path(__file__).resolve().parent.parent
 DATASET_PATH = BASE_DIR / "dataset" / "behaviour_changes_dataset_270.json"
-MODEL_PATH = BASE_DIR / "codet5-java-behavior-verified"
+MODEL_PATH = Path(MODEL_DIR)
 
 
 def test_1_model_files_exist():
-    """Verify that the fine-tuned CodeT5 directory contains all complete model artifacts."""
+    """Verify that the configured fine-tuned CodeT5 directory contains all model artifacts."""
     assert MODEL_PATH.exists(), f"Model directory missing at {MODEL_PATH}"
     assert (MODEL_PATH / "config.json").exists()
     assert (MODEL_PATH / "model.safetensors").exists()
@@ -78,8 +75,8 @@ def test_2_permitted_categories_completeness():
     assert len(PERMITTED_CATEGORIES) == 10
 
 
-def test_3_output_validation_success():
-    """Test parsing of valid CodeT5 JSON generation."""
+def test_3_output_validation_success_and_quote_repair():
+    """Test parsing of valid CodeT5 JSON and markdown/quote-repaired output."""
     raw_output = json.dumps({
         "old_method": {
             "categories": ["DATABASE_READ", "LOGGING"],
@@ -92,11 +89,13 @@ def test_3_output_validation_success():
     })
 
     result = validate_and_parse_output(raw_output)
-    assert "old_method" in result
-    assert "new_method" in result
     assert result["old_method"]["categories"] == ["DATABASE_READ", "LOGGING"]
     assert "DATABASE_WRITE" in result["new_method"]["categories"]
     assert result["old_method"]["method_body"].startswith("accountRepository")
+
+    fenced = f"```json\n{raw_output}\n```"
+    assert clean_json_string(fenced).startswith("{")
+    assert validate_and_parse_output(fenced) == result
 
 
 def test_4_output_validation_rejects_unsupported_categories():
@@ -113,10 +112,6 @@ def test_4_output_validation_rejects_unsupported_categories():
     })
 
     result = validate_and_parse_output(raw_output)
-    # The hallucinated/invalid categories must NOT be present in validated output
-    assert "HALLUCINATED_CATEGORY" not in result["old_method"]["categories"]
-    assert "NETWORK_CALL" not in result["old_method"]["categories"]
-    assert "INVALID_DRIFT_TYPE" not in result["new_method"]["categories"]
     assert result["old_method"]["categories"] == ["DATABASE_READ"]
     assert result["new_method"]["categories"] == ["STATE_MUTATION"]
 
@@ -157,7 +152,6 @@ def test_7_behavioral_comparison_delta_logic():
     assert set(comp.retained_categories) == {"DATABASE_READ"}
     assert comp.drift_detected is True
 
-    # Identity check
     same_comp = compute_comparison(old_cats, old_cats)
     assert same_comp.added_categories == []
     assert same_comp.removed_categories == []
@@ -166,7 +160,7 @@ def test_7_behavioral_comparison_delta_logic():
 
 
 def test_8_no_groq_dependencies_in_pipeline(monkeypatch):
-    """Confirm the pipeline runs locally without requiring GROQ_API_KEY."""
+    """Confirm the 4-stage pipeline runs locally without requiring GROQ_API_KEY or GEMINI_API_KEY."""
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     parser = MethodParser()
@@ -193,6 +187,8 @@ def test_8_no_groq_dependencies_in_pipeline(monkeypatch):
     )
     assert comparison["ai_source"] == "Local Semantic AI Engine"
     assert "body_comparison_explanation" in comparison
+    assert "overview" in comparison
+    assert "code_diff" in comparison
 
 
 def test_9_dataset_ground_truth_parsing():
@@ -216,19 +212,20 @@ def test_9_dataset_ground_truth_parsing():
         assert cat in PERMITTED_CATEGORIES
 
 
-def test_10_fastapi_analyze_mocked_inference():
-    """Test the /analyze endpoint structure and validation handling via FastAPI TestClient."""
+def test_10_fastapi_health_analyze_and_removed_metrics():
+    """Test /health, /analyze validation, and verify legacy /metrics endpoint is removed."""
     with TestClient(app) as client:
-        # Check health endpoint
         health_resp = client.get("/health")
         assert health_resp.status_code == 200
         health_data = health_resp.json()
         assert "permitted_categories" in health_data
         assert len(health_data["permitted_categories"]) == 10
 
-        # Bad request: empty methods
         bad_resp = client.post("/analyze", json={"old_method": "", "new_method": ""})
-        assert bad_resp.status_code in [400, 503]
+        assert bad_resp.status_code == 400
+
+        metrics_resp = client.get("/metrics")
+        assert metrics_resp.status_code == 404
 
 
 def test_11_fastapi_analyze_pipeline_signature_mismatch():
@@ -244,6 +241,8 @@ def test_11_fastapi_analyze_pipeline_signature_mismatch():
         assert data["status"] == "signature_mismatch"
         assert data["stage2_signature"]["is_same_signature"] is False
         assert len(data["stage2_signature"]["mismatches"]) > 0
+        assert data["stage3_categories"] is None
+        assert data["stage4_guidance"] is None
 
 
 def test_12_fastapi_analyze_pipeline_empty_validation():
@@ -253,7 +252,54 @@ def test_12_fastapi_analyze_pipeline_empty_validation():
         assert bad_resp.status_code == 400
 
 
+def test_13_fastapi_analyze_pipeline_success_contract(monkeypatch):
+    """Verify /analyze_pipeline returns the exact 4-stage schema expected by the VS Code extension."""
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    mocked_validated = {
+        "old_method": {
+            "categories": ["DATABASE_READ"],
+            "method_body": "productRepository.findById(productId);",
+        },
+        "new_method": {
+            "categories": ["DATABASE_READ", "EXTERNAL_CALL"],
+            "method_body": "productRepository.findById(productId);\nproductCatalogClient.sendConfirmation(product);",
+        },
+    }
+    monkeypatch.setattr(
+        inference_service,
+        "_run_codet5_inference",
+        lambda old_code, new_code: ('{"mock": true}', mocked_validated),
+    )
+
+    with TestClient(app) as client:
+        payload = {
+            "old_method": "public void persistProduct(Long productId) { productRepository.findById(productId); }",
+            "new_method": "public void persistProduct(Long productId) { productRepository.findById(productId); productCatalogClient.sendConfirmation(product); }",
+        }
+        resp = client.post("/analyze_pipeline", json=payload)
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert data["status"] == "success"
+        assert "stage6_guidance" not in data
+        assert data["stage2_signature"]["is_same_signature"] is True
+        assert data["stage3_categories"]["added_categories"] == ["EXTERNAL_CALL"]
+        assert data["stage3_categories"]["retained_categories"] == ["DATABASE_READ"]
+
+        s4 = data["stage4_guidance"]
+        assert set(s4.keys()) == {
+            "overview",
+            "body_comparison_explanation",
+            "code_diff",
+            "added_statements",
+            "removed_statements",
+            "ai_source",
+        }
+        for removed_field in ("detailed_drift_breakdown", "failure_scenarios", "recommended_unit_tests", "developer_guidance"):
+            assert removed_field not in s4
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
-
-

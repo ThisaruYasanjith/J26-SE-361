@@ -1,5 +1,8 @@
 """
-Unit tests for the Behavioral Drift Detection pipeline components.
+Unit tests for the 4-stage Java Behavioral Analysis pipeline components:
+- Stage 1: MethodParser
+- Stage 2: SignatureChecker
+- Stage 4: Local AI Method Body Comparison (ai_explainer)
 """
 
 import sys
@@ -36,6 +39,7 @@ def test_method_parser_snippet():
     assert method.parameters[1].type == "int"
     assert method.parameters[1].name == "customerTier"
     assert "public" in method.modifiers
+    assert not hasattr(method, "docstring")
 
 
 def test_method_parser_with_annotations_and_generics():
@@ -109,10 +113,24 @@ def test_same_signature_checker_negative():
     res = checker.check(v1, v2)
 
     assert res.is_same_signature is False
-    assert len(res.mismatches) > 0
+    assert any(m.component == "parameter_type_at_1" for m in res.mismatches)
 
 
-def test_ai_body_comparison_local_fallback(monkeypatch):
+def test_same_signature_checker_name_and_param_count_mismatch():
+    parser = MethodParser()
+    checker = SignatureChecker()
+
+    v1 = parser.parse("public void saveItem(String id) {}")
+    v2 = parser.parse("public void updateItem(String id, int qty) {}")
+    res = checker.check(v1, v2)
+
+    assert res.is_same_signature is False
+    components = {m.component for m in res.mismatches}
+    assert "name" in components
+    assert "parameter_count" in components
+
+
+def test_ai_body_comparison_local_fallback_divergent(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
@@ -128,14 +146,42 @@ def test_ai_body_comparison_local_fallback(monkeypatch):
         signature_str="public double calculateDiscount(double price)",
     )
 
-    assert "overview" in res
-    assert "body_comparison_explanation" in res
-    assert "code_diff" in res
+    assert set(res.keys()) == {
+        "body_comparison_explanation",
+        "code_diff",
+        "added_statements",
+        "removed_statements",
+        "overview",
+        "ai_source",
+    }
     assert "+ if (price < 0) throw new IllegalArgumentException();" in res["code_diff"]
+    assert "- return price * 0.10;" in res["code_diff"]
     assert res["ai_source"] == "Local Semantic AI Engine"
+    for removed_key in ("failure_scenarios", "recommended_unit_tests", "developer_guidance", "detailed_drift_breakdown"):
+        assert removed_key not in res
+
+
+def test_ai_body_comparison_local_fallback_identical(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    res = generate_ai_body_comparison(
+        old_body="return x + 1;",
+        new_body="return x + 1;",
+        old_categories=["OUTPUT_BEHAVIOR"],
+        new_categories=["OUTPUT_BEHAVIOR"],
+        added_categories=[],
+        removed_categories=[],
+        retained_categories=["OUTPUT_BEHAVIOR"],
+        method_name="increment",
+        signature_str="public int increment(int x)",
+    )
+
+    assert res["added_statements"] == []
+    assert res["removed_statements"] == []
+    assert "identical" in res["overview"].lower()
+    assert "identical" in res["code_diff"].lower()
 
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
-
-
