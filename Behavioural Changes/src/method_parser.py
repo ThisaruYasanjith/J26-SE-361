@@ -6,7 +6,7 @@ Responsible for parsing raw Java method code into structured object models.
 Supports isolated method snippets, annotations, generics, and class-wrapped declarations.
 """
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Any
 from pydantic import BaseModel, Field
 import re
 
@@ -27,7 +27,6 @@ class JavaMethod(BaseModel):
     annotations: List[str] = Field(default_factory=list)
     thrown_exceptions: List[str] = Field(default_factory=list)
     body: str = ""
-    docstring: Optional[str] = None
 
     @property
     def signature_str(self) -> str:
@@ -47,7 +46,6 @@ class MethodParser:
         
         # Regex to match Java method declaration headers
         self._header_pattern = re.compile(
-            r"(?:(/\*\*.*?\*/)\s*)?"  # Optional javadoc comment
             r"((?:@\w+(?:\([^)]*\))?\s*)*)"  # Optional annotations
             r"((?:(?:public|protected|private|static|final|synchronized|abstract|default)\s+)*)"  # Modifiers
             r"([\w<>\[\],\s\?]+?)\s+"  # Return type (with generics)
@@ -96,8 +94,7 @@ class MethodParser:
                     modifiers=modifiers,
                     annotations=annotations,
                     thrown_exceptions=throws,
-                    body=self._extract_body(cleaned_code),
-                    docstring=self._extract_docstring(cleaned_code)
+                    body=self._extract_body(cleaned_code)
                 )
         except Exception:
             # Fall back to regex parser
@@ -134,8 +131,6 @@ class MethodParser:
         match = self._header_pattern.search(code)
         if not match:
             # Fallback for unconventional headers
-            lines = code.strip().splitlines()
-            first_line = lines[0] if lines else "unknownMethod()"
             return JavaMethod(
                 raw_code=code,
                 name="unknownMethod",
@@ -147,13 +142,12 @@ class MethodParser:
                 body=self._extract_body(code)
             )
 
-        docstring = match.group(1)
-        raw_annotations = match.group(2) or ""
-        raw_modifiers = match.group(3) or ""
-        return_type = re.sub(r"\s+", " ", match.group(4).strip())
-        name = match.group(5).strip()
-        raw_params = match.group(6) or ""
-        raw_throws = match.group(7) or ""
+        raw_annotations = match.group(1) or ""
+        raw_modifiers = match.group(2) or ""
+        return_type = re.sub(r"\s+", " ", match.group(3).strip())
+        name = match.group(4).strip()
+        raw_params = match.group(5) or ""
+        raw_throws = match.group(6) or ""
 
         annotations = [ann.strip() for ann in self._annotation_pattern.findall(raw_annotations)]
         modifiers = [m for m in raw_modifiers.split() if m]
@@ -181,8 +175,7 @@ class MethodParser:
             modifiers=modifiers,
             annotations=annotations,
             thrown_exceptions=thrown_exceptions,
-            body=body,
-            docstring=docstring
+            body=body
         )
 
     def _split_parameters(self, raw_params: str) -> List[str]:
@@ -205,11 +198,6 @@ class MethodParser:
         if current:
             parts.append("".join(current).strip())
         return [p for p in parts if p]
-
-    def _extract_docstring(self, code: str) -> Optional[str]:
-        """Extracts javadoc docstring if present at beginning."""
-        match = re.match(r"\s*(/\*\*.*?\*/)", code, re.DOTALL)
-        return match.group(1).strip() if match else None
 
     def _extract_body(self, code: str) -> str:
         """Extracts content inside the outer curly braces of the method body."""

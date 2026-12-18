@@ -10,7 +10,7 @@ with a deterministic local semantic analysis fallback that requires zero externa
 import os
 import json
 import logging
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -20,13 +20,9 @@ logger = logging.getLogger(__name__)
 def _build_local_body_comparison(
     old_body: str,
     new_body: str,
-    old_categories: List[str],
-    new_categories: List[str],
     added_categories: List[str],
     removed_categories: List[str],
-    retained_categories: List[str],
     method_name: str,
-    signature_str: str,
 ) -> Dict[str, Any]:
     """
     Deterministic local semantic comparator that analyzes statement-level differences
@@ -242,11 +238,7 @@ Return JSON with:
     return _build_local_body_comparison(
         old_body=old_body,
         new_body=new_body,
-        old_categories=old_categories,
-        new_categories=new_categories,
         added_categories=added_categories,
         removed_categories=removed_categories,
-        retained_categories=retained_categories,
         method_name=method_name,
-        signature_str=signature_str,
     )

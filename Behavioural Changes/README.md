@@ -42,17 +42,7 @@ The project integrates a local Python backend inference service powered by a fin
              │
              ▼
 ┌─────────────────────────┐
-│ Behavioral Drift Engine │ (Quantifies multi-dimensional category & behavior deltas)
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│    Impact Assessment    │ (Blast radius, backward compatibility, systemic risk)
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│  Developer Guidance     │ (Synthesizes risk breakdown and JUnit regression tests)
+│  AI Body Comparison     │ (Statement-level diff & behavioral explanation)
 └────────────┬────────────┘
              │
              ▼
@@ -98,13 +88,10 @@ Behavioural Changes/
 │   ├── __init__.py                  # Package marker
 │   ├── method_parser.py             # Stage 1: Java AST & regex parsing into structured models
 │   ├── signature_checker.py         # Stage 2: Verification of same-signature equivalence
-│   ├── llm_analyzer.py              # Stages 3 & 4: Local CodeT5 service client & fingerprint mapper
-│   ├── drift_engine.py              # Stage 5: Multi-dimensional drift quantification and scoring
-│   ├── impact_assessor.py           # Stage 6: Blast radius, backward compatibility & architectural risk
-│   └── explanation.py               # Stage 7: Local developer narrative & JUnit test generation
+│   └── ai_explainer.py              # Stage 4: Method body behavioral comparison & code diff
 ├── tests/
 │   ├── __init__.py                  # Test package marker
-│   ├── test_pipeline.py             # Pipeline unit tests (AST, signature, drift, impact)
+│   ├── test_pipeline.py             # Pipeline unit tests (AST, signature, body comparison)
 │   └── test_codet5_integration.py   # CodeT5 integration & validation test suite
 ├── inference_service.py             # FastAPI local microservice exposing POST /analyze
 ├── evaluate_model.py                # Standalone holdout dataset evaluation benchmark

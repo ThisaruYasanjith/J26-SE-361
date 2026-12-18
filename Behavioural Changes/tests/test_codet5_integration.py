@@ -35,12 +35,9 @@ from inference_service import (
     model_state,
     load_fine_tuned_codet5
 )
-from src.llm_analyzer import LLMSemanticAnalyzer, map_categories_to_fingerprint
 from src.method_parser import MethodParser
 from src.signature_checker import SignatureChecker
-from src.drift_engine import BehavioralDriftEngine
-from src.impact_assessor import ImpactAssessor
-from src.explanation import ExplanationGenerator
+from src.ai_explainer import generate_ai_body_comparison
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -168,14 +165,12 @@ def test_7_behavioral_comparison_delta_logic():
     assert same_comp.drift_detected is False
 
 
-def test_8_no_groq_dependencies_in_pipeline():
-    """Confirm the pipeline runs without requiring GROQ_API_KEY or Groq packages."""
-    os.environ.pop("GROQ_API_KEY", None)
+def test_8_no_groq_dependencies_in_pipeline(monkeypatch):
+    """Confirm the pipeline runs locally without requiring GROQ_API_KEY."""
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     parser = MethodParser()
     checker = SignatureChecker()
-    drift_engine = BehavioralDriftEngine()
-    assessor = ImpactAssessor()
-    explainer = ExplanationGenerator()
 
     v1_code = "public void doAction(String s) { System.out.println(s); }"
     v2_code = "public void doAction(String s) { if (s == null) throw new RuntimeException(); }"
@@ -185,17 +180,19 @@ def test_8_no_groq_dependencies_in_pipeline():
     sig_res = checker.check(v1, v2)
     assert sig_res.is_same_signature is True
 
-    fp1 = map_categories_to_fingerprint("doAction", ["LOGGING"], "System.out.println(s);")
-    fp2 = map_categories_to_fingerprint("doAction", ["EXCEPTION_BEHAVIOR", "VALIDATION_CONTROL_FLOW"], "if (s == null) throw new RuntimeException();")
-
-    drift = drift_engine.analyze(fp1, fp2)
-    assert drift.drift_detected is True
-
-    impact = assessor.assess(sig_res, drift)
-    explanation = explainer.generate_explanation(v1, v2, sig_res, drift, impact)
-
-    assert explanation is not None
-    assert len(explanation.recommended_unit_tests) > 0
+    comparison = generate_ai_body_comparison(
+        old_body=v1.body,
+        new_body=v2.body,
+        old_categories=["LOGGING"],
+        new_categories=["EXCEPTION_BEHAVIOR", "VALIDATION_CONTROL_FLOW"],
+        added_categories=["EXCEPTION_BEHAVIOR", "VALIDATION_CONTROL_FLOW"],
+        removed_categories=["LOGGING"],
+        retained_categories=[],
+        method_name=v1.name,
+        signature_str=v1.signature_str,
+    )
+    assert comparison["ai_source"] == "Local Semantic AI Engine"
+    assert "body_comparison_explanation" in comparison
 
 
 def test_9_dataset_ground_truth_parsing():

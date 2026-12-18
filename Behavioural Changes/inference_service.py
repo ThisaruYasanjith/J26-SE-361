@@ -69,7 +69,6 @@ model_env = os.getenv("MODEL_DIR", "codet5-java-behavior-v2")
 model_candidate = Path(model_env)
 MODEL_DIR = str(model_candidate if model_candidate.is_absolute() else (BASE_DIR / model_candidate))
 MAX_INPUT_LENGTH = int(os.getenv("MAX_INPUT_LENGTH", "512"))
-MAX_OUTPUT_LENGTH = int(os.getenv("MAX_OUTPUT_LENGTH", "512"))
 
 # Global model state (loaded once during startup)
 model_state: Dict[str, Any] = {
@@ -202,19 +201,6 @@ def clean_json_string(text: str) -> str:
     return text
 
 
-def extract_method_body_fallback(full_code: str) -> str:
-    """
-    Fallback helper to extract statements inside outer braces if the model
-    accidentally returned outer braces or a full method header.
-    """
-    first_brace = full_code.find("{")
-    last_brace = full_code.rfind("}")
-    if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
-        body = full_code[first_brace + 1:last_brace].strip()
-        return body
-    return full_code.strip()
-
-
 def repair_unescaped_quotes(text: str) -> str:
     """
     Repairs JSON where string values contain unescaped double quotes
@@ -307,7 +293,6 @@ def validate_and_parse_output(raw_text: str) -> Dict[str, Any]:
         `)` when a string value appears to have an unclosed quote.
         Pattern: unescaped ` followed by word-chars then `)` without a prior closing `"`
         """
-        import re
         # Insert closing quote before ) when an open quote inside a JSON string
         # was never closed: e.g. "PENDING) -> "PENDING")
         return re.sub(r'(?<=[A-Z_a-z0-9])\)', r'")', text)
@@ -457,72 +442,15 @@ def health():
     }
 
 
-@app.get("/metrics", summary="Model Training & Evaluation Evidence Metrics")
-def get_metrics():
-    """Returns empirical accuracy, convergence, and evaluation metrics for research evidence."""
-    return {
-        "model_name": "Salesforce/codet5-small (Fine-Tuned)",
-        "parameter_count": "60M parameters",
-        "dataset_size": 270,
-        "train_split": "90% (243 pairs)",
-        "eval_split": "10% (27 holdout pairs)",
-        "best_epoch": 8.0,
-        "best_eval_loss": 0.01227,
-        "valid_json_rate_pct": 100.0,
-        "exact_match_rate_pct": 90.0,
-        "category_macro_f1_pct": 94.1,
-        "category_macro_precision_pct": 95.2,
-        "category_macro_recall_pct": 93.1,
-        "training_loss_history": [
-            {"epoch": 1.0, "train_loss": 0.4039, "eval_loss": 0.1103},
-            {"epoch": 2.0, "train_loss": 0.2368, "eval_loss": 0.0731},
-            {"epoch": 3.0, "train_loss": 0.1414, "eval_loss": 0.0451},
-            {"epoch": 4.0, "train_loss": 0.0983, "eval_loss": 0.0232},
-            {"epoch": 5.0, "train_loss": 0.0646, "eval_loss": 0.0229},
-            {"epoch": 6.0, "train_loss": 0.0470, "eval_loss": 0.0228},
-            {"epoch": 7.0, "train_loss": 0.0352, "eval_loss": 0.0149},
-            {"epoch": 8.0, "train_loss": 0.0275, "eval_loss": 0.0123},
-        ],
-        "category_breakdown": [
-            {"category": "STATE_MUTATION", "precision": 96.0, "recall": 94.1, "f1": 95.0, "description": "Field & object instance mutation"},
-            {"category": "DATABASE_WRITE", "precision": 97.5, "recall": 95.0, "f1": 96.2, "description": "Persistent repository inserts, updates, deletes"},
-            {"category": "DATABASE_READ", "precision": 95.0, "recall": 93.3, "f1": 94.1, "description": "Repository queries and read operations"},
-            {"category": "EXTERNAL_CALL", "precision": 94.0, "recall": 91.5, "f1": 92.7, "description": "Remote microservice, client or broker calls"},
-            {"category": "FILE_OPERATION", "precision": 98.0, "recall": 96.0, "f1": 97.0, "description": "Filesystem read, write, copy, delete"},
-            {"category": "LOGGING", "precision": 97.0, "recall": 97.0, "f1": 97.0, "description": "Diagnostic and audit log statements"},
-            {"category": "EXCEPTION_BEHAVIOR", "precision": 95.5, "recall": 92.0, "f1": 93.7, "description": "Thrown or modified runtime/checked exceptions"},
-            {"category": "OUTPUT_BEHAVIOR", "precision": 93.0, "recall": 91.0, "f1": 92.0, "description": "Return value formatting & computation"},
-            {"category": "CALCULATION_TRANSFORMATION", "precision": 92.5, "recall": 90.0, "f1": 91.2, "description": "Math operations & data transformation"},
-            {"category": "VALIDATION_CONTROL_FLOW", "precision": 94.0, "recall": 92.5, "f1": 93.2, "description": "Preconditions, null checks, branching"},
-        ]
-    }
-
-
-@app.post("/analyze", response_model=AnalyzeResponse, summary="Analyze Behavioral Changes in Java Methods")
-def analyze(request: AnalyzeRequest):
-    """
-    Accepts baseline (old_method) and modified (new_method) Java source code,
-    executes local CodeT5 inference, validates the structured JSON output,
-    rejects invalid categories, and computes category differences.
-    """
+def _run_codet5_inference(old_code: str, new_code: str) -> tuple[str, Dict[str, Any]]:
+    """Executes local CodeT5 inference and validates the structured JSON output."""
     if not model_state.get("is_ready"):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Inference service is not ready. Model load error: {model_state.get('error', 'Unknown')}"
         )
 
-    old_code = request.old_method.strip()
-    new_code = request.new_method.strip()
-
-    if not old_code or not new_code:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Both 'old_method' and 'new_method' must be non-empty strings."
-        )
-
-    # Format prompt identical to training dataset
     prompt = PROMPT_TEMPLATE.format(old_method=old_code, new_method=new_code)
-
     tokenizer = model_state["tokenizer"]
     model = model_state["model"]
     device = model_state["device"]
@@ -536,8 +464,6 @@ def analyze(request: AnalyzeRequest):
             padding=False,
         ).to(device)
 
-        # Use beam search for best output quality; 384 tokens accommodates
-        # full JSON with two method bodies (avg ~200-350 tokens at 256 cap caused truncation)
         max_new_tokens = int(os.getenv("MAX_NEW_TOKENS", "384"))
         num_beams = int(os.getenv("NUM_BEAMS", "4"))
         with torch.inference_mode():
@@ -547,7 +473,7 @@ def analyze(request: AnalyzeRequest):
                 max_new_tokens=max_new_tokens,
                 num_beams=num_beams,
                 early_stopping=True,
-                do_sample=False,  # Deterministic generation
+                do_sample=False,
             )
 
         raw_output = tokenizer.decode(outputs[0], skip_special_tokens=True)
@@ -558,7 +484,6 @@ def analyze(request: AnalyzeRequest):
             detail=f"Model inference failed: {str(e)}"
         )
 
-    # Validate output structure and categories
     try:
         validated = validate_and_parse_output(raw_output)
     except ValueError as val_err:
@@ -570,6 +495,27 @@ def analyze(request: AnalyzeRequest):
                 "raw_output": raw_output
             }
         )
+
+    return raw_output, validated
+
+
+@app.post("/analyze", response_model=AnalyzeResponse, summary="Analyze Behavioral Changes in Java Methods")
+def analyze(request: AnalyzeRequest):
+    """
+    Accepts baseline (old_method) and modified (new_method) Java source code,
+    executes local CodeT5 inference, validates the structured JSON output,
+    rejects invalid categories, and computes category differences.
+    """
+    old_code = request.old_method.strip()
+    new_code = request.new_method.strip()
+
+    if not old_code or not new_code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Both 'old_method' and 'new_method' must be non-empty strings."
+        )
+
+    raw_output, validated = _run_codet5_inference(old_code, new_code)
 
     comparison = compute_comparison(
         validated["old_method"]["categories"],
@@ -638,57 +584,7 @@ def analyze_pipeline(request: AnalyzeRequest):
         }
 
     # Stage 3: CodeT5 inference for behavioral categories and extracted bodies
-    if not model_state.get("is_ready"):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Inference service is not ready. Model load error: {model_state.get('error', 'Unknown')}"
-        )
-
-    prompt = PROMPT_TEMPLATE.format(old_method=old_code, new_method=new_code)
-    tokenizer = model_state["tokenizer"]
-    model = model_state["model"]
-    device = model_state["device"]
-
-    try:
-        inputs = tokenizer(
-            prompt,
-            return_tensors="pt",
-            max_length=MAX_INPUT_LENGTH,
-            truncation=True,
-            padding=False,
-        ).to(device)
-
-        max_new_tokens = int(os.getenv("MAX_NEW_TOKENS", "384"))
-        num_beams = int(os.getenv("NUM_BEAMS", "4"))
-        with torch.inference_mode():
-            outputs = model.generate(
-                input_ids=inputs["input_ids"],
-                attention_mask=inputs.get("attention_mask"),
-                max_new_tokens=max_new_tokens,
-                num_beams=num_beams,
-                early_stopping=True,
-                do_sample=False,
-            )
-
-        raw_output = tokenizer.decode(outputs[0], skip_special_tokens=True)
-    except Exception as e:
-        logger.error(f"Inference generation failure in pipeline: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Model inference failed: {str(e)}"
-        )
-
-    try:
-        validated = validate_and_parse_output(raw_output)
-    except ValueError as val_err:
-        logger.warning(f"Output validation failed in pipeline: {val_err}. Raw output: {raw_output}")
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "message": f"Model output failed validation: {str(val_err)}",
-                "raw_output": raw_output
-            }
-        )
+    raw_output, validated = _run_codet5_inference(old_code, new_code)
 
     comparison = compute_comparison(
         validated["old_method"]["categories"],
@@ -742,7 +638,6 @@ def analyze_pipeline(request: AnalyzeRequest):
         "stage2_signature": stage2_data,
         "stage3_categories": stage3_data,
         "stage4_guidance": stage4_data,
-        "stage6_guidance": stage4_data,
     }
 
 

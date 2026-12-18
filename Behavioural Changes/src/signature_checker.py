@@ -7,7 +7,7 @@ share the identical signature. If signatures differ, the change represents an
 overt API contract modification rather than silent behavioral drift.
 """
 
-from typing import List, Optional
+from typing import List
 import re
 from pydantic import BaseModel, Field
 from src.method_parser import JavaMethod
@@ -27,11 +27,6 @@ class SignatureComparisonResult(BaseModel):
     method_name: str
     mismatches: List[SignatureMismatch] = Field(default_factory=list)
     summary: str
-
-    @property
-    def allows_drift_analysis(self) -> bool:
-        """Indicates if the methods are eligible for same-signature behavioral drift analysis."""
-        return self.is_same_signature
 
 
 class SignatureChecker:

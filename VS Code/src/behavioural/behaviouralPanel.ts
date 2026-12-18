@@ -390,39 +390,6 @@ export class BehaviouralPanel {
             gap: 6px;
             margin: 6px 0;
           }
-          .cat-chip {
-            font-family: var(--vscode-editor-font-family, monospace);
-            font-size: 11px;
-            padding: 3px 8px;
-            border-radius: 3px;
-            background-color: var(--vscode-editorWidget-background);
-            border: 1px solid var(--vscode-panel-border);
-            font-weight: 600;
-          }
-          .stat-card {
-            background: var(--vscode-editorWidget-background);
-            border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
-            border-left: 4px solid #38bdf8;
-            border-radius: 4px;
-            padding: 10px 12px;
-          }
-          .stat-card-title {
-            font-size: 11px;
-            color: var(--vscode-descriptionForeground);
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-bottom: 4px;
-          }
-          .stat-card-val {
-            font-size: 18px;
-            font-weight: 700;
-            color: var(--vscode-editor-foreground);
-          }
-          .badge-critical { color: #fff; background-color: #d9534f; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; }
-          .badge-high { color: #fff; background-color: #f0ad4e; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; }
-          .badge-medium { color: #fff; background-color: #0275d8; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; }
-          .badge-low { color: #fff; background-color: #5cb85c; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; }
-          .badge-none { color: #fff; background-color: #6c757d; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; }
           .grid-3 {
             display: grid;
             grid-template-columns: 1fr 1fr 1fr;
@@ -669,7 +636,7 @@ export class BehaviouralPanel {
             <li>Open your Java file in the editor and select/highlight any Java method.</li>
             <li>Click <strong>Capture Selection</strong> to populate <em>Baseline Java Method (v1)</em>.</li>
             <li>Refactor the method directly in your editor and press <kbd>Ctrl+S</kbd> to save. The modified code will automatically populate into <em>Modified Java Method (v2)</em>!</li>
-            <li>Click <strong>Analyze Method</strong> to run the full 6-stage behavioral verification pipeline!</li>
+            <li>Click <strong>Analyze Method</strong> to run the 4-stage behavioral verification pipeline!</li>
           </ol>
         </div>
 
@@ -943,22 +910,22 @@ export class BehaviouralPanel {
                 renderChips('retainedChips', retainedCats, 'cat-retained');
 
                 // Render Stage 4: AI Method Body Behavioral Comparison
-                const s6 = data.stage6_guidance || data.stage4_guidance;
-                if (s6) {
+                const s4 = data.stage4_guidance;
+                if (s4) {
                   const overviewEl = document.getElementById('guidanceOverviewText');
                   if (overviewEl) {
-                    overviewEl.innerText = s6.overview || 'Analysis complete.';
+                    overviewEl.innerText = s4.overview || 'Analysis complete.';
                   }
 
                   const bodyCompText = document.getElementById('bodyComparisonText');
                   if (bodyCompText) {
-                    bodyCompText.innerText = s6.body_comparison_explanation || 'No statement-level divergence detected between baseline and modified method bodies.';
+                    bodyCompText.innerText = s4.body_comparison_explanation || 'No statement-level divergence detected between baseline and modified method bodies.';
                   }
 
                   // Render Code Changes in Method Body Diff Box
                   const diffBox = document.getElementById('bodyDiffBox');
                   if (diffBox) {
-                    let diffText = s6.code_diff;
+                    let diffText = s4.code_diff;
                     const nl = String.fromCharCode(10);
                     if (!diffText) {
                       const oldLines = (s3.old_method?.method_body || '').split(nl).map(l => l.trim()).filter(l => l && !l.startsWith('//'));
@@ -993,9 +960,8 @@ export class BehaviouralPanel {
                 const alertsDiv = document.getElementById('governanceAlerts');
                 alertsDiv.innerHTML = '';
 
-                const driftDetected = (data.stage4_drift && data.stage4_drift.drift_detected) ||
-                                      (s3.added_categories && s3.added_categories.length > 0);
                 const addedCatsForAlerts = s3.added_categories || [];
+                const driftDetected = addedCatsForAlerts.length > 0;
 
                 if (driftDetected && addedCatsForAlerts.length > 0) {
                   if (addedCatsForAlerts.includes('EXCEPTION_BEHAVIOR')) {
