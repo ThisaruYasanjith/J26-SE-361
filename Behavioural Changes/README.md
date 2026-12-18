@@ -22,7 +22,7 @@ This phenomenon—**Same-Signature Behavioral Drift**—is a major source of sil
 
 ## 🏗️ Architecture & Pipeline Flow
 
-The project integrates a local Python backend inference service powered by a fine-tuned CodeT5 model with both an interactive Streamlit dashboard and a VS Code extension:
+The project integrates a local Python backend inference service powered by a fine-tuned CodeT5 model with a VS Code extension:
 
 ```
 ┌─────────────────────────┐
@@ -55,13 +55,12 @@ The project integrates a local Python backend inference service powered by a fin
 │  Developer Guidance     │ (Synthesizes risk breakdown and JUnit regression tests)
 └────────────┬────────────┘
              │
-     ┌───────┴──────────────────┐
-     ▼                          ▼
-┌─────────────────────┐   ┌───────────────────────────┐
-│ Streamlit Dashboard │   │    VS Code Extension      │
-│ (http://localhost:  │   │  (Code Analyzer Sidebar   │
-│  8501)              │   │   → Behavioural Details)  │
-└─────────────────────┘   └───────────────────────────┘
+             ▼
+┌───────────────────────────┐
+│    VS Code Extension      │
+│  (Code Analyzer Sidebar   │
+│   → Behavioural Details)  │
+└───────────────────────────┘
 ```
 
 ---
@@ -107,7 +106,6 @@ Behavioural Changes/
 │   ├── __init__.py                  # Test package marker
 │   ├── test_pipeline.py             # Pipeline unit tests (AST, signature, drift, impact)
 │   └── test_codet5_integration.py   # CodeT5 integration & validation test suite
-├── app.py                           # Streamlit visual dashboard
 ├── inference_service.py             # FastAPI local microservice exposing POST /analyze
 ├── evaluate_model.py                # Standalone holdout dataset evaluation benchmark
 ├── requirements.txt                 # Python dependencies
@@ -203,14 +201,7 @@ or:
 .venv\Scripts\python.exe inference_service.py
 ```
 
-### 3. Start the Streamlit Demonstration Dashboard
-In a second terminal, run:
-```bash
-.venv\Scripts\python.exe -m streamlit run app.py
-```
-Open [http://localhost:8501](http://localhost:8501) in your browser.
-
-### 4. Use the VS Code Extension
+### 3. Use the VS Code Extension
 In the `VS Code` directory:
 ```bash
 cd "../VS Code"

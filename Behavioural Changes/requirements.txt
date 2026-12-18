@@ -1,5 +1,4 @@
-# Core Web UI & Local API
-streamlit>=1.36.0
+# Core Local API
 fastapi>=0.110.0
 uvicorn>=0.29.0
 

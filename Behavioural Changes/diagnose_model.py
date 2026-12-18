@@ -3,7 +3,7 @@ diagnose_model.py
 =================
 Standalone diagnostic script for the fine-tuned CodeT5 model.
 
-Bypasses FastAPI and Streamlit entirely.
+Bypasses FastAPI entirely.
 Directly loads the model and runs inference on:
   1. Dataset record 001 (training example — sanity check)
   2. Dataset record 135 (mid-dataset)

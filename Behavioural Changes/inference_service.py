@@ -155,7 +155,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Enable CORS for Streamlit (default 8501) and VS Code webviews
+# Enable CORS for VS Code webviews
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
