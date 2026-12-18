@@ -1,6 +1,6 @@
 """
 Module: ai_explainer.py
-Stage: AI Method Body Comparison & Developer Guidance Generation
+Stage: AI Method Body Comparison Generation
 
 Generates high-fidelity behavioral explanations comparing baseline and modified
 Java method bodies using Groq, OpenAI, or Gemini (if configured in .env),
@@ -108,79 +108,12 @@ def _build_local_body_comparison(
         else f"Method `{method_name}` has identical method bodies and runtime behavior."
     )
 
-    failure_scenarios = []
-    for cat in added_categories:
-        if cat == "FILE_OPERATION":
-            failure_scenarios.append("File system errors (FileNotFoundException, AccessDeniedException) if target path is inaccessible.")
-        elif cat == "DATABASE_WRITE":
-            failure_scenarios.append("Transaction rollback or constraint violations (DuplicateKeyException, OptimisticLockException).")
-        elif cat == "EXCEPTION_BEHAVIOR":
-            failure_scenarios.append("Callers unaware of newly thrown exceptions may crash under edge-case inputs.")
-        elif cat == "EXTERNAL_CALL":
-            failure_scenarios.append("Timeouts, HTTP 5xx responses, or connection refused errors from external endpoint.")
-        elif cat == "STATE_MUTATION":
-            failure_scenarios.append("Concurrent access races if multiple threads share the mutated instance or argument.")
-        else:
-            failure_scenarios.append(f"Downstream callers relying on pure behavior may be affected by introduced {cat}.")
-
-    junit_tests = []
-    for cat in added_categories:
-        if cat == "FILE_OPERATION":
-            junit_tests.append(
-                f"@Test\nvoid test{method_name}_FileOperationSucceeds() {{\n"
-                f"    // Verify file creation/write behavior introduced in v2\n"
-                f"    // sut.{method_name}(...);\n"
-                f"    // assertTrue(Files.exists(expectedPath));\n"
-                f"}}"
-            )
-        elif cat == "DATABASE_WRITE":
-            junit_tests.append(
-                f"@Test\nvoid test{method_name}_PersistsChanges() {{\n"
-                f"    // Verify storage write side-effect\n"
-                f"    // sut.{method_name}(...);\n"
-                f"    // verify(repository, times(1)).save(any());\n"
-                f"}}"
-            )
-        elif cat == "LOGGING":
-            junit_tests.append(
-                f"@Test\nvoid test{method_name}_EmitsLog() {{\n"
-                f"    // Verify logger output\n"
-                f"    // sut.{method_name}(...);\n"
-                f"    // assertTrue(appender.contains(\"operation completed\"));\n"
-                f"}}"
-            )
-        elif cat == "EXCEPTION_BEHAVIOR":
-            junit_tests.append(
-                f"@Test\nvoid test{method_name}_ExceptionContract() {{\n"
-                f"    // Verify edge input exception handling\n"
-                f"    // assertDoesNotThrow(() -> sut.{method_name}(...));\n"
-                f"}}"
-            )
-
-    if not junit_tests:
-        junit_tests.append(
-            f"@Test\nvoid test{method_name}_BehavioralEquivalence() {{\n"
-            f"    // Verify baseline and modified behaviors match expectations\n"
-            f"    // sut.{method_name}(...);\n"
-            f"}}"
-        )
-
-    developer_guidance = (
-        f"Review callers of `{method_name}` for unhandled side-effects ({', '.join(added_categories)}). "
-        f"Ensure appropriate integration or mock tests are updated prior to merging."
-        if (added_statements or removed_statements)
-        else "No behavioral changes detected. Method body is behaviorally identical."
-    )
-
     return {
         "body_comparison_explanation": "\n".join(explanation_lines),
         "code_diff": code_diff,
         "added_statements": added_statements,
         "removed_statements": removed_statements,
         "overview": overview,
-        "failure_scenarios": failure_scenarios,
-        "recommended_unit_tests": junit_tests,
-        "developer_guidance": developer_guidance,
         "ai_source": "Local Semantic AI Engine",
     }
 
@@ -235,17 +168,11 @@ Removed Categories: {', '.join(removed_categories) or 'None'}
 Analyze and compare the two method bodies in depth:
 1. Statement-by-statement comparison: What statements were added, removed, or altered?
 2. Runtime Behavioral divergence: How does execution flow, state manipulation, persistence, or I/O differ?
-3. Failure modes & edge cases: What inputs or conditions could break callers?
-4. Developer guidance: Clear recommendations for the refactorer.
-5. Concrete JUnit 5 regression test code.
 
 Respond ONLY with a valid JSON object matching this schema:
 {{
   "body_comparison_explanation": "Markdown text comparing the two method bodies statement-by-statement and detailing the behavioral shift",
-  "overview": "Short 1-2 sentence executive summary",
-  "failure_scenarios": ["Specific failure scenario 1", "Specific failure scenario 2"],
-  "recommended_unit_tests": ["@Test\\nvoid testName() { ... }"],
-  "developer_guidance": "Actionable instructions for the developer"
+  "overview": "Short 1-2 sentence executive summary"
 }}"""
 
             chat_completion = client.chat.completions.create(
@@ -267,9 +194,6 @@ Respond ONLY with a valid JSON object matching this schema:
                 "added_statements": added_statements,
                 "removed_statements": removed_statements,
                 "overview": parsed.get("overview", ""),
-                "failure_scenarios": parsed.get("failure_scenarios", []),
-                "recommended_unit_tests": parsed.get("recommended_unit_tests", []),
-                "developer_guidance": parsed.get("developer_guidance", ""),
                 "ai_source": "Groq AI (Llama 3.3 70B)",
             }
         except Exception as e:
@@ -292,10 +216,7 @@ New Categories: {new_categories}
 
 Return JSON with:
 "body_comparison_explanation": "Markdown text comparing both method bodies",
-"overview": "summary",
-"failure_scenarios": ["scenario1"],
-"recommended_unit_tests": ["@Test..."],
-"developer_guidance": "guidance"
+"overview": "summary"
 """
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
@@ -312,9 +233,6 @@ Return JSON with:
                     "added_statements": added_statements,
                     "removed_statements": removed_statements,
                     "overview": parsed.get("overview", ""),
-                    "failure_scenarios": parsed.get("failure_scenarios", []),
-                    "recommended_unit_tests": parsed.get("recommended_unit_tests", []),
-                    "developer_guidance": parsed.get("developer_guidance", ""),
                     "ai_source": "Google Gemini 1.5 Flash",
                 }
         except Exception as e:

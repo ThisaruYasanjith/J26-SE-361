@@ -631,10 +631,10 @@ export class BehaviouralPanel {
           </div>
           <div id="governanceAlerts" style="margin-bottom: 12px;"></div>
 
-          <!-- Developer Guidance & Regression Test Generation -->
+          <!-- Method Body Behavioral Comparison -->
           <div class="section-title">
             <i class="codicon codicon-beaker"></i>
-            Developer Guidance & Regression Test Generation
+            Method Body Behavioral Comparison
           </div>
 
           <div class="issue-card" style="margin-bottom: 12px; background: rgba(56, 189, 248, 0.08); border-color: #0284c7;">
@@ -656,24 +656,6 @@ export class BehaviouralPanel {
             </div>
 
             <div id="bodyComparisonText" style="font-size: 12px; line-height: 1.6; color: var(--vscode-foreground); white-space: pre-wrap;">No method body comparison available.</div>
-          </div>
-
-          <div class="issue-card" style="margin-bottom: 12px;">
-            <div style="font-weight: 600; font-size: 12px; margin-bottom: 4px;">🔬 Technical Breakdown</div>
-            <p id="techBreakdownText" style="font-size: 12px; margin: 0 0 10px 0; color: var(--vscode-foreground); white-space: pre-line;"></p>
-
-            <div id="failureScenariosSec" style="display: none; margin-bottom: 10px;">
-              <div style="font-weight: 600; font-size: 12px; margin-bottom: 4px; color: #f87171;">⚡ Divergent Runtime Scenarios (Failure Modes):</div>
-              <div id="failureScenariosList" style="font-size: 12px; margin-left: 6px;"></div>
-            </div>
-
-            <div id="junitTestsSec" style="display: none; margin-bottom: 10px;">
-              <div style="font-weight: 600; font-size: 12px; margin-bottom: 4px; color: #38bdf8;">🧪 Suggested JUnit Tests to Guard Against Drift:</div>
-              <div id="junitTestsList"></div>
-            </div>
-
-            <div style="font-weight: 600; font-size: 12px; margin-bottom: 4px; color: #fbbf24;">💡 Developer Guidance:</div>
-            <p id="devGuidanceText" style="font-size: 12px; margin: 0; color: var(--vscode-foreground); white-space: pre-line;"></p>
           </div>
         </div>
 
@@ -841,22 +823,6 @@ export class BehaviouralPanel {
           document.getElementById('dismissBannerBtn')?.addEventListener('click', dismissBanner);
           document.getElementById('copyChangesBtn')?.addEventListener('click', copyChanges);
 
-          // Delegated event listener for copying test cases
-          document.addEventListener('click', (event) => {
-            const target = event.target;
-            if (target && target.classList && target.classList.contains('copy-test-btn')) {
-              const container = target.closest('div').parentElement;
-              const codeBox = container ? container.querySelector('.code-box') : null;
-              if (codeBox) {
-                navigator.clipboard.writeText(codeBox.innerText).then(() => {
-                  const orig = target.innerText;
-                  target.innerText = '✅ Copied!';
-                  setTimeout(() => { target.innerText = orig; }, 2000);
-                });
-              }
-            }
-          });
-
           // Handle incoming messages from extension
           window.addEventListener('message', event => {
             const msg = event.data;
@@ -976,7 +942,7 @@ export class BehaviouralPanel {
                 renderChips('removedChips', removedCats, 'cat-removed');
                 renderChips('retainedChips', retainedCats, 'cat-retained');
 
-                // Render Stage 4: Developer Guidance & AI Method Body Behavioral Comparison
+                // Render Stage 4: AI Method Body Behavioral Comparison
                 const s6 = data.stage6_guidance || data.stage4_guidance;
                 if (s6) {
                   const overviewEl = document.getElementById('guidanceOverviewText');
@@ -1021,43 +987,6 @@ export class BehaviouralPanel {
                       }
                     }).join('');
                   }
-
-                  const techEl = document.getElementById('techBreakdownText');
-                  if (techEl) {
-                    techEl.innerText = s6.detailed_drift_breakdown || 'No technical divergence breakdown available.';
-                  }
-
-                  const failSec = document.getElementById('failureScenariosSec');
-                  const failList = document.getElementById('failureScenariosList');
-                  if (s6.failure_scenarios && s6.failure_scenarios.length > 0) {
-                    failSec.style.display = 'block';
-                    failList.innerHTML = s6.failure_scenarios.map(s => \`<div style="margin-bottom: 3px;">• \${s}</div>\`).join('');
-                  } else {
-                    failSec.style.display = 'none';
-                  }
-
-                  const junitSec = document.getElementById('junitTestsSec');
-                  const junitList = document.getElementById('junitTestsList');
-                  if (s6.recommended_unit_tests && s6.recommended_unit_tests.length > 0) {
-                    junitSec.style.display = 'block';
-                    junitList.innerHTML = '';
-                    s6.recommended_unit_tests.forEach((t, idx) => {
-                      const escaped = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                      junitList.innerHTML += \`
-                        <div style="margin-bottom: 8px;">
-                          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px;">
-                            <span style="font-size: 11px; opacity: 0.8; font-family: monospace;">Test #\${idx + 1} (JUnit 5):</span>
-                            <button class="secondary-btn copy-test-btn" style="padding: 2px 8px; font-size: 10px;">📋 Copy Test</button>
-                          </div>
-                          <div class="code-box" style="white-space: pre; font-size: 11px; max-height: 250px;">\${escaped}</div>
-                        </div>
-                      \`;
-                    });
-                  } else {
-                    junitSec.style.display = 'none';
-                  }
-
-                  document.getElementById('devGuidanceText').innerText = s6.developer_guidance || 'No specific developer guidance.';
                 }
 
                 // Render dynamic governance alerts (derived from stage 3 & 4 data)

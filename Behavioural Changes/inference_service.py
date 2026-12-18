@@ -591,7 +591,7 @@ def analyze_pipeline(request: AnalyzeRequest):
     - Stage 1: Java AST Method Parsing
     - Stage 2: Same-Signature Verification
     - Stage 3: Fine-Tuned CodeT5 Behavioral Categories & Body Extraction
-    - Stage 4: Developer Guidance & JUnit Regression Test Generation
+    - Stage 4: AI Method Body Behavioral Comparison
     """
     old_code = request.old_method.strip()
     new_code = request.new_method.strip()
@@ -704,7 +704,7 @@ def analyze_pipeline(request: AnalyzeRequest):
         "raw_output": raw_output,
     }
 
-    # Stage 4: Developer Guidance & JUnit Regression Test Generation (AI Method Body Comparison)
+    # Stage 4: AI Method Body Behavioral Comparison
     added = comparison.added_categories
     removed = comparison.removed_categories
 
@@ -715,29 +715,6 @@ def analyze_pipeline(request: AnalyzeRequest):
         guidance_lines.append(f"Behavioral categories removed: {', '.join(removed)}.")
     if not added and not removed:
         guidance_lines.append("No behavioral category changes detected between baseline and modified methods.")
-
-    junit_tests = []
-    for cat in added:
-        if cat == "EXCEPTION_BEHAVIOR":
-            junit_tests.append(
-                "@Test\nvoid testModifiedMethodDoesNotThrowUnexpectedly() {\n    assertDoesNotThrow(() -> sut.METHOD_NAME(VALID_ARGS));\n}"
-            )
-        elif cat == "DATABASE_WRITE":
-            junit_tests.append(
-                "@Test\nvoid testModifiedMethodPersistsRecord() {\n    sut.METHOD_NAME(ARGS);\n    verify(repository, times(1)).save(any());\n}"
-            )
-        elif cat == "STATE_MUTATION":
-            junit_tests.append(
-                "@Test\nvoid testModifiedMethodMutatesState() {\n    sut.METHOD_NAME(ARGS);\n    assertEquals(EXPECTED_STATE, sut.getState());\n}"
-            )
-        elif cat == "FILE_OPERATION":
-            junit_tests.append(
-                "@Test\nvoid testModifiedMethodFileOperation() {\n    sut.METHOD_NAME(ARGS);\n    assertTrue(Files.exists(expectedPath));\n}"
-            )
-        elif cat == "EXTERNAL_CALL":
-            junit_tests.append(
-                "@Test\nvoid testModifiedMethodCallsExternalService() {\n    sut.METHOD_NAME(ARGS);\n    verify(externalClient, times(1)).send(any());\n}"
-            )
 
     ai_comparison = generate_ai_body_comparison(
         old_body=validated["old_method"]["method_body"],
@@ -758,17 +735,6 @@ def analyze_pipeline(request: AnalyzeRequest):
         "added_statements": ai_comparison.get("added_statements", []),
         "removed_statements": ai_comparison.get("removed_statements", []),
         "ai_source": ai_comparison.get("ai_source", "AI Engine"),
-        "detailed_drift_breakdown": f"Added: {added}. Removed: {removed}. Retained: {comparison.retained_categories}.",
-        "failure_scenarios": ai_comparison.get("failure_scenarios") or [
-            f"Callers unaware of new {c} behavior may experience silent regressions." for c in added
-        ],
-        "recommended_unit_tests": ai_comparison.get("recommended_unit_tests") or junit_tests,
-        "developer_guidance": ai_comparison.get("developer_guidance") or (
-            "Review callers of this method for assumptions about its side effects. "
-            "Add regression tests covering the newly introduced behavioral categories."
-            if added or removed else
-            "No behavioral drift detected. Existing test coverage remains adequate."
-        ),
     }
 
     return {
