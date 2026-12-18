@@ -13,17 +13,152 @@ export interface ExtractedMethod {
  */
 export class JavaMethodUtils {
   // Regex to recognize Java method declarations (with optional annotations, modifiers, generics, return type, name, params, and throws)
-  private static METHOD_HEADER_REGEX = /(?:@[\w.]+(?:\([^)]*\))?\s*)*(?:public|protected|private|static|final|synchronized|abstract|default|native|\s)+[\w<>\[\],\s]+\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(([^)]*)\)\s*(?:throws\s+[\w.,\s]+)?\s*\{/g;
+  private static METHOD_HEADER_REGEX = /(?:@[a-zA-Z_$][\w.]*(?:\([^)]*\))?\s+)*(?:(?:public|protected|private|static|final|synchronized|abstract|default|native)\s+)*(?:[\w.<>\[\]?]+(?:\s*<[^>{};]+>)?)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(([^)]*)\)\s*(?:throws\s+[\w.,\s]+)?\s*\{/g;
+  private static CONTROL_KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'synchronized']);
+  private static NON_RETURN_TOKENS = new Set(['else', 'return', 'throw', 'new', 'case', 'assert']);
 
   /**
-   * Extracts clean method code from a user selection, expanding to outer braces if needed.
+   * Strips Java line and block comments while preserving string/char literals.
+   * Lines that become empty solely due to comment removal are omitted.
+   */
+  public static stripJavaComments(code: string): string {
+    return this.scanJavaComments(code, 'strip');
+  }
+
+  /**
+   * Replaces Java comments with spaces (preserving newlines and offsets) for safe regex scanning.
+   */
+  private static maskJavaComments(text: string): string {
+    return this.scanJavaComments(text, 'mask');
+  }
+
+  private static scanJavaComments(text: string, mode: 'strip' | 'mask'): string {
+    let out = '';
+    const lineHadComment: boolean[] = [false];
+    let currentLine = 0;
+
+    let inString = false;
+    let inChar = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      const next = i + 1 < text.length ? text[i + 1] : '';
+
+      if (inLineComment) {
+        if (c === '\n') {
+          inLineComment = false;
+          out += c;
+          currentLine++;
+          lineHadComment[currentLine] = false;
+        } else if (mode === 'mask') {
+          out += ' ';
+        }
+        continue;
+      }
+
+      if (inBlockComment) {
+        if (c === '*' && next === '/') {
+          inBlockComment = false;
+          if (mode === 'mask') {
+            out += '  ';
+          }
+          i++;
+        } else if (c === '\n') {
+          out += c;
+          currentLine++;
+          lineHadComment[currentLine] = true;
+        } else if (mode === 'mask') {
+          out += ' ';
+        }
+        continue;
+      }
+
+      if (inString) {
+        out += c;
+        if (c === '\\' && i + 1 < text.length) {
+          out += text[++i];
+        } else if (c === '"') {
+          inString = false;
+        } else if (c === '\n') {
+          currentLine++;
+          lineHadComment[currentLine] = false;
+        }
+        continue;
+      }
+
+      if (inChar) {
+        out += c;
+        if (c === '\\' && i + 1 < text.length) {
+          out += text[++i];
+        } else if (c === '\'') {
+          inChar = false;
+        } else if (c === '\n') {
+          currentLine++;
+          lineHadComment[currentLine] = false;
+        }
+        continue;
+      }
+
+      if (c === '/' && next === '/') {
+        inLineComment = true;
+        lineHadComment[currentLine] = true;
+        if (mode === 'mask') {
+          out += '  ';
+        }
+        i++;
+        continue;
+      }
+
+      if (c === '/' && next === '*') {
+        inBlockComment = true;
+        lineHadComment[currentLine] = true;
+        out += mode === 'mask' ? '  ' : ' ';
+        i++;
+        continue;
+      }
+
+      if (c === '"') {
+        inString = true;
+      } else if (c === '\'') {
+        inChar = true;
+      }
+
+      out += c;
+      if (c === '\n') {
+        currentLine++;
+        lineHadComment[currentLine] = false;
+      }
+    }
+
+    if (mode === 'mask') {
+      return out;
+    }
+
+    const lines = out.split(/\r?\n/);
+    const filtered: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const trimmedRight = lines[i].replace(/[ \t]+$/, '');
+      if (trimmedRight === '' && lineHadComment[i]) {
+        continue;
+      }
+      filtered.push(trimmedRight);
+    }
+
+    return filtered.join('\n').trim();
+  }
+
+  /**
+   * Extracts clean method code from a user selection, expanding to outer braces if needed,
+   * and strips Java comments.
    */
   public static extractFromSelectionOrCursor(
     document: vscode.TextDocument,
     selection: vscode.Selection
   ): ExtractedMethod | undefined {
     const text = document.getText();
-    const selectedText = document.getText(selection).trim();
+    const selectedText = this.stripJavaComments(document.getText(selection));
 
     // If the selection itself contains a complete method signature and braces
     if (selectedText.length > 0 && selectedText.includes('(') && selectedText.includes('{') && selectedText.endsWith('}')) {
@@ -75,13 +210,24 @@ export class JavaMethodUtils {
     document?: vscode.TextDocument
   ): ExtractedMethod[] {
     const methods: ExtractedMethod[] = [];
+    const maskedText = this.maskJavaComments(text);
     const regex = new RegExp(this.METHOD_HEADER_REGEX);
     let match: RegExpExecArray | null;
 
-    while ((match = regex.exec(text)) !== null) {
+    while ((match = regex.exec(maskedText)) !== null) {
       const methodName = match[1];
+      if (this.CONTROL_KEYWORDS.has(methodName)) {
+        continue;
+      }
+
+      const headerPrefix = match[0].slice(0, match[0].indexOf(methodName)).trim();
+      const lastToken = headerPrefix.split(/\s+/).pop() || '';
+      if (this.NON_RETURN_TOKENS.has(lastToken)) {
+        continue;
+      }
+
       const headerStart = match.index;
-      const braceOpenIndex = text.indexOf('{', headerStart);
+      const braceOpenIndex = maskedText.indexOf('{', headerStart);
       if (braceOpenIndex === -1) {
         continue;
       }
@@ -91,7 +237,7 @@ export class JavaMethodUtils {
         continue;
       }
 
-      const fullCode = text.substring(headerStart, braceCloseIndex + 1).trim();
+      const fullCode = this.stripJavaComments(text.substring(headerStart, braceCloseIndex + 1));
       const signature = this.parseSignature(fullCode);
 
       let startLine = 0;
